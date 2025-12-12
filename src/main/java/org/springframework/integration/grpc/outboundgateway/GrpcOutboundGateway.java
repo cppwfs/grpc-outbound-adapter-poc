@@ -21,11 +21,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import io.grpc.StatusRuntimeException;
@@ -61,8 +59,6 @@ import org.springframework.util.StringUtils;
  */
 public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 
-	private Function<Object, Object> grpcFunction;
-
 	private AbstractStub<?> abstractStub;
 
 	private Method asyncStubMethod;
@@ -84,18 +80,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	private long asyncTimeoutSeconds = 10;
 
 	/**
-	 * Creates a new GrpcOutboundGateway with the provided gRPC function.
-	 * @param <REQ> the gRPC request type
-	 * @param <RESP> the gRPC response type
-	 * @param grpcFunction the function that invokes the gRPC method (e.g., stub::sayHello)
-	 */
-	@SuppressWarnings("unchecked")
-	public <REQ, RESP> GrpcOutboundGateway(Function<REQ, RESP> grpcFunction) {
-		Assert.notNull(grpcFunction, "grpcFunction must not be null");
-		this.grpcFunction = (Function<Object, Object>) grpcFunction;
-	}
-
-	/**
 	 * Creates a new GrpcOutboundGateway with the provided gRPC stub.
 	 * The method name must be set via {@link #setMethodName(String)} or {@link #setMethodExpression(Expression)}.
 	 * @param stub the gRPC stub instance
@@ -112,8 +96,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	@Override
 	protected void doInit() {
 		super.doInit();
-
-		if (this.grpcFunction == null) {
 			Assert.state(this.abstractStub != null,
 					"Either grpcFunction or abstractStub must be provided");
 			this.methodName = resolveMethodName();
@@ -134,10 +116,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 			else {
 				throw new IllegalStateException("methodName, methodExpression, or grpcFunction must be set");
 			}
-		}
-		else {
-			logger.info("Initialized GrpcOutboundGateway with function: " + this.grpcFunction);
-		}
 	}
 
 	private Method getFutureStubMethod() {
@@ -198,24 +176,15 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 				logger.debug(String.format("Invoking gRPC function with payload: %s", request));
 			}
 
-			Object grpcResponse;
-			if (this.grpcFunction != null) {
-				grpcResponse = this.grpcFunction.apply(request);
-			}
-			else if (this.abstractStub != null) {
-				grpcResponse = switch (this.abstractStub) {
-					case AbstractAsyncStub stub -> invokeAsyncStubMethod(request);
-					case AbstractBlockingStub stub -> this.methodInvokingMessageProcessor.processMessage(
-							MessageBuilder.withPayload(request).build());
-					case AbstractFutureStub stub -> invokeFutureStubMethod(request);
-					default -> throw new MessageHandlingException(requestMessage,
-							"Failed to invoke gRPC method because the grpcFunction or method for the stub provided " +
-									"is not supported by the implementation");
-				};
-			}
-			else {
-				grpcResponse = null;
-			}
+			Object grpcResponse = switch (this.abstractStub) {
+				case AbstractAsyncStub stub -> invokeAsyncStubMethod(request);
+				case AbstractBlockingStub stub -> this.methodInvokingMessageProcessor.processMessage(
+						MessageBuilder.withPayload(request).build());
+				case AbstractFutureStub stub -> invokeFutureStubMethod(request);
+				default -> throw new MessageHandlingException(requestMessage,
+						"Failed to invoke gRPC method because the grpcFunction or method for the stub provided " +
+								"is not supported by the implementation");
+			};
 
 			if (logger.isDebugEnabled()) {
 				logger.debug(String.format("Received gRPC response: %s", grpcResponse));

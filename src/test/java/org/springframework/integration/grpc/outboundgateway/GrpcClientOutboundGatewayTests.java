@@ -108,20 +108,6 @@ class GrpcClientOutboundGatewayTests {
 		validateBlockingStub(gateway, "sayHello");
 	}
 
-	@Test
-	void testSayHelloWithBlockingStubUsingFunction() {
-		// Create blocking stub
-		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
-
-		// Create gateway with function reference
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub::sayHello);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.afterPropertiesSet();
-
-		validateBlockingStub(gateway, "Function");
-	}
-
 	private void validateBlockingStub(GrpcOutboundGateway gateway, String name) {
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
