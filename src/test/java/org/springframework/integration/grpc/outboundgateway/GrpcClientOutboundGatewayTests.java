@@ -18,7 +18,10 @@ package org.springframework.integration.grpc.outboundgateway;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Server;
@@ -177,8 +180,26 @@ class GrpcClientOutboundGatewayTests {
 		gateway.setApplicationContext(applicationContext);
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName("Future")
+				.build();
 
-		validateBlockingStub(gateway, "Future");
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway
+		CompletableFuture<HelloReply> completableFuture = (CompletableFuture) gateway.handleRequestMessage(requestMessage);
+		HelloReply response = null;
+		try {
+			response = completableFuture.get(5, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException | ExecutionException | TimeoutException e) {
+			throw new RuntimeException(e);
+		}
+		// Verify response
+		assertThat(response).isInstanceOf(HelloReply.class);
+		HelloReply reply = response;
+		assertThat(reply.getMessage()).isEqualTo("Hello, " + "Future" + "!");
 	}
 
 	// ==================== SimpleStub (Async) Tests ====================

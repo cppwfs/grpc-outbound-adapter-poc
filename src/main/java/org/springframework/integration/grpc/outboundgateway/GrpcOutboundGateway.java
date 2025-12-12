@@ -18,17 +18,16 @@ package org.springframework.integration.grpc.outboundgateway;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
-import com.google.common.util.concurrent.FutureCallback;
-import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.MoreExecutors;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.AbstractAsyncStub;
 import io.grpc.stub.AbstractBlockingStub;
@@ -55,8 +54,8 @@ import org.springframework.util.StringUtils;
  * <p>For blocking stubs (AbstractBlockingStub), methods are invoked with a single parameter.
  * For async stubs (AbstractAsyncStub), methods are invoked with a request parameter and a
  * StreamObserver, collecting all responses until onCompleted() is called.
- * For future stubs (AbstractFutureStub), methods return a ListenableFuture which is resolved
- * with a callback and timeout handling.
+ * For future stubs (AbstractFutureStub), methods return a ListenableFuture which is converted
+ * to CompletableFuture and resolved with timeout handling.
  *
  * @author Glenn Renfro
  */
@@ -272,26 +271,47 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	}
 
 	/**
-	 * Invokes a future stub method using reflection with a ListenableFuture.
+	 * Invokes a future stub method using reflection with a ListenableFuture,
+	 * converting it to CompletableFuture.
 	 * @param request the request object
 	 * @return the response collected from the future
 	 * @throws Exception if invocation fails
 	 */
 	private Object invokeFutureStubMethod(Object request) throws Exception {
 		Assert.state(this.futureStubMethod != null, "futureStubMethod must be initialized");
-		// Invoke method to get ListenableFuture
+
+		// Invoke method to get ListenableFuture from gRPC
 		@SuppressWarnings("unchecked")
-		ListenableFuture<Object> future = (ListenableFuture<Object>)
+		ListenableFuture<Object> listenableFuture = (ListenableFuture<Object>)
 				this.futureStubMethod.invoke(this.abstractStub, request);
 
-		// Create callback collector
-		FutureResultCollector<Object> collector = new FutureResultCollector<>();
-
-		// Add callback
-		Futures.addCallback(future, collector, MoreExecutors.directExecutor());
+		// Convert ListenableFuture to CompletableFuture
+		CompletableFuture<Object> completableFuture = toCompletableFuture(listenableFuture);
 
 		// Wait for completion with timeout
-		return collector.awaitCompletion(this.asyncTimeoutSeconds, TimeUnit.SECONDS);
+//			return completableFuture.get(this.asyncTimeoutSeconds, TimeUnit.SECONDS);
+			return completableFuture;
+	}
+
+	/**
+	 * Converts a Guava ListenableFuture to a Java CompletableFuture.
+	 * @param listenableFuture the Guava future to convert
+	 * @param <T> the result type
+	 * @return a CompletableFuture that completes with the same result
+	 */
+	private static <T> CompletableFuture<T> toCompletableFuture(ListenableFuture<T> listenableFuture) {
+		CompletableFuture<T> completableFuture = new CompletableFuture<>();
+
+		listenableFuture.addListener(() -> {
+			try {
+				completableFuture.complete(listenableFuture.get());
+			}
+			catch (Exception e) {
+				completableFuture.completeExceptionally(e);
+			}
+		}, Runnable::run);
+
+		return completableFuture;
 	}
 
 	/**
@@ -376,60 +396,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 				throw new RuntimeException("gRPC call failed", t);
 			}
 			return this.responses;
-		}
-
-	}
-
-	/**
-	 * Inner class to collect result from future gRPC calls via {@link FutureCallback}.
-	 * @param <T> the response type
-	 */
-	private static final class FutureResultCollector<T> implements FutureCallback<T> {
-
-		private final CountDownLatch latch = new CountDownLatch(1);
-
-		private final AtomicReference<T> result = new AtomicReference<>();
-
-		private final AtomicReference<Throwable> error = new AtomicReference<>();
-
-		@Override
-		public void onSuccess(T result) {
-			this.result.set(result);
-			this.latch.countDown();
-		}
-
-		@Override
-		public void onFailure(Throwable t) {
-			this.error.set(t);
-			this.latch.countDown();
-		}
-
-		/**
-		 * Waits for the future call to complete and returns the result.
-		 * @param timeout the maximum time to wait
-		 * @param unit the time unit of the timeout argument
-		 * @return the result from the future
-		 * @throws TimeoutException if the gRPC call times out
-		 */
-		public T awaitCompletion(long timeout, TimeUnit unit) throws TimeoutException {
-			try {
-				boolean completed = this.latch.await(timeout, unit);
-				if (!completed) {
-					throw new TimeoutException("gRPC future call timed out after " + timeout + " " + unit);
-				}
-			}
-			catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				throw new RuntimeException("gRPC future call interrupted", e);
-			}
-			if (this.error.get() != null) {
-				Throwable t = this.error.get();
-				if (t instanceof StatusRuntimeException) {
-					throw (StatusRuntimeException) t;
-				}
-				throw new RuntimeException("gRPC future call failed", t);
-			}
-			return this.result.get();
 		}
 
 	}
