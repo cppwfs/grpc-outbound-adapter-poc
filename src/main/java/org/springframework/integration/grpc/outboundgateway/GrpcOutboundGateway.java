@@ -60,7 +60,7 @@ import org.springframework.util.StringUtils;
  *
  * @author Glenn Renfro
  */
-public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHandler {
+public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 
 	private Function<Object, Object> grpcFunction;
 
@@ -85,23 +85,23 @@ public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHand
 	private long asyncTimeoutSeconds = 10;
 
 	/**
-	 * Creates a new GrpcClientOutboundGateway with the provided gRPC function.
+	 * Creates a new GrpcOutboundGateway with the provided gRPC function.
 	 * @param <REQ> the gRPC request type
 	 * @param <RESP> the gRPC response type
 	 * @param grpcFunction the function that invokes the gRPC method (e.g., stub::sayHello)
 	 */
 	@SuppressWarnings("unchecked")
-	public <REQ, RESP> GrpcClientOutboundGateway(Function<REQ, RESP> grpcFunction) {
+	public <REQ, RESP> GrpcOutboundGateway(Function<REQ, RESP> grpcFunction) {
 		Assert.notNull(grpcFunction, "grpcFunction must not be null");
 		this.grpcFunction = (Function<Object, Object>) grpcFunction;
 	}
 
 	/**
-	 * Creates a new GrpcClientOutboundGateway with the provided gRPC stub.
+	 * Creates a new GrpcOutboundGateway with the provided gRPC stub.
 	 * The method name must be set via {@link #setMethodName(String)} or {@link #setMethodExpression(Expression)}.
 	 * @param stub the gRPC stub instance
 	 */
-	public GrpcClientOutboundGateway(AbstractStub<?> stub) {
+	public GrpcOutboundGateway(AbstractStub<?> stub) {
 		this.abstractStub = stub;
 	}
 
@@ -137,7 +137,7 @@ public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHand
 			}
 		}
 		else {
-			logger.info("Initialized GrpcClientOutboundGateway with function: " + this.grpcFunction);
+			logger.info("Initialized GrpcOutboundGateway with function: " + this.grpcFunction);
 		}
 	}
 

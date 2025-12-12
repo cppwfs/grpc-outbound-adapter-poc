@@ -42,7 +42,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Tests for {@link GrpcClientOutboundGateway} using different stub types.
+ * Tests for {@link GrpcOutboundGateway} using different stub types.
  *
  * @author Glenn Renfro
  */
@@ -96,7 +96,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
 
 		// Create gateway with blocking stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub);
 		gateway.setMethodName("sayHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
@@ -111,7 +111,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
 
 		// Create gateway with function reference
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub::sayHello);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub::sayHello);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.afterPropertiesSet();
@@ -119,7 +119,7 @@ class GrpcClientOutboundGatewayTests {
 		validateBlockingStub(gateway, "Function");
 	}
 
-	private void validateBlockingStub(GrpcClientOutboundGateway gateway, String name) {
+	private void validateBlockingStub(GrpcOutboundGateway gateway, String name) {
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
 				.setName(name)
@@ -142,7 +142,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
 
 		// Create gateway with blocking stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub);
 		gateway.setMethodName("streamHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
@@ -171,7 +171,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleFutureStub futureStub = SimpleGrpc.newFutureStub(channel);
 
 		// Create gateway with future stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(futureStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(futureStub);
 		gateway.setMethodName("sayHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
@@ -189,7 +189,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
 
 		// Create gateway with async stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
 		gateway.setMethodName("sayHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
@@ -205,7 +205,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
 
 		// Create gateway with async stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
 		gateway.setMethodName("streamHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
@@ -238,7 +238,7 @@ class GrpcClientOutboundGatewayTests {
 		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
 
 		// Create gateway with async stub
-		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
 		gateway.setMethodName("streamHello");
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
