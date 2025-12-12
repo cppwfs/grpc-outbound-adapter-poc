@@ -119,16 +119,17 @@ public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHand
 					"Either grpcFunction or abstractStub must be provided");
 			this.methodName = resolveMethodName();
 			if (this.methodName != null) {
-				if (this.abstractStub instanceof AbstractBlockingStub) {
-					this.methodInvokingMessageProcessor = new MethodInvokingMessageProcessor<>(this.abstractStub, this.methodName);
-					Assert.state(this.applicationContext != null, "applicationContext must not be null");
-					this.methodInvokingMessageProcessor.setBeanFactory(this.applicationContext);
-				}
-				else if (this.abstractStub instanceof AbstractAsyncStub) {
-					this.asyncStubMethod = getTargetMethod();;
-				}
-				else if (this.abstractStub instanceof AbstractFutureStub) {
-					this.futureStubMethod = getFutureStubMethod();
+				switch (this.abstractStub) {
+					case AbstractBlockingStub stub -> {
+						this.methodInvokingMessageProcessor = new MethodInvokingMessageProcessor<>(this.abstractStub, this.methodName);
+						Assert.state(this.applicationContext != null, "applicationContext must not be null");
+						this.methodInvokingMessageProcessor.setBeanFactory(this.applicationContext);
+					}
+					case AbstractAsyncStub stub -> this.asyncStubMethod = getAsyncStubMethod();
+					case AbstractFutureStub stub -> this.futureStubMethod = getFutureStubMethod();
+					default -> {
+						// No-op for other stub types
+					}
 				}
 			}
 			else {
@@ -159,7 +160,7 @@ public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHand
 		return targetMethod;
 	}
 
-	private Method getTargetMethod() {
+	private Method getAsyncStubMethod() {
 		Method targetMethod = null;
 		for (Method method : this.abstractStub.getClass().getMethods()) {
 			if (method.getName().equals(this.methodName)
@@ -198,25 +199,23 @@ public class GrpcClientOutboundGateway extends AbstractReplyProducingMessageHand
 				logger.debug(String.format("Invoking gRPC function with payload: %s", request));
 			}
 
-			Object grpcResponse = null;
+			Object grpcResponse;
 			if (this.grpcFunction != null) {
 				grpcResponse = this.grpcFunction.apply(request);
 			}
 			else if (this.abstractStub != null) {
-				if (this.abstractStub instanceof AbstractAsyncStub) {
-					grpcResponse = invokeAsyncStubMethod(request);
-				}
-				else if (this.abstractStub instanceof AbstractBlockingStub) {
-					grpcResponse = this.methodInvokingMessageProcessor.processMessage(MessageBuilder.withPayload(request).build());
-				}
-				else if (this.abstractStub instanceof AbstractFutureStub) {
-					grpcResponse = invokeFutureStubMethod(request);
-				}
-				else {
-					throw new MessageHandlingException(requestMessage,
+				grpcResponse = switch (this.abstractStub) {
+					case AbstractAsyncStub stub -> invokeAsyncStubMethod(request);
+					case AbstractBlockingStub stub -> this.methodInvokingMessageProcessor.processMessage(
+							MessageBuilder.withPayload(request).build());
+					case AbstractFutureStub stub -> invokeFutureStubMethod(request);
+					default -> throw new MessageHandlingException(requestMessage,
 							"Failed to invoke gRPC method because the grpcFunction or method for the stub provided " +
 									"is not supported by the implementation");
-				}
+				};
+			}
+			else {
+				grpcResponse = null;
 			}
 
 			if (logger.isDebugEnabled()) {

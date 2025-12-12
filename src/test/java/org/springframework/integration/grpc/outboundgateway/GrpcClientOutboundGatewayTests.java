@@ -40,7 +40,6 @@ import org.springframework.messaging.Message;
 import org.springframework.test.annotation.DirtiesContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Tests for {@link GrpcClientOutboundGateway} using different stub types.
@@ -120,7 +119,6 @@ class GrpcClientOutboundGatewayTests {
 		validateBlockingStub(gateway, "Function");
 	}
 
-
 	private void validateBlockingStub(GrpcClientOutboundGateway gateway, String name) {
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
@@ -135,7 +133,7 @@ class GrpcClientOutboundGatewayTests {
 		// Verify response
 		assertThat(response).isInstanceOf(HelloReply.class);
 		HelloReply reply = (HelloReply) response;
-		assertThat(reply.getMessage()).isEqualTo("Hello, "+ name + "!");
+		assertThat(reply.getMessage()).isEqualTo("Hello, " + name + "!");
 	}
 
 	@Test
