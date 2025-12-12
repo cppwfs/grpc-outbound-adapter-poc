@@ -1,0 +1,293 @@
+/*
+ * Copyright 2025-present the original author or authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package org.springframework.integration.grpc.outboundgateway;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import io.grpc.ManagedChannel;
+import io.grpc.Server;
+import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.inprocess.InProcessServerBuilder;
+import io.grpc.stub.StreamObserver;
+import io.spring.proto.HelloReply;
+import io.spring.proto.HelloRequest;
+import io.spring.proto.SimpleGrpc;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.integration.support.MessageBuilder;
+import org.springframework.messaging.Message;
+import org.springframework.test.annotation.DirtiesContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * Tests for {@link GrpcClientOutboundGateway} using different stub types.
+ *
+ * @author Glenn Renfro
+ */
+@SpringBootTest
+@DirtiesContext
+class GrpcClientOutboundGatewayTests {
+
+	private Server server;
+
+	private ManagedChannel channel;
+
+	private final String serverName = InProcessServerBuilder.generateName();
+
+	@Autowired
+	private ApplicationContext applicationContext;
+
+	@BeforeEach
+	void setUp() throws IOException {
+		// Create and start in-process gRPC server
+		server = InProcessServerBuilder
+				.forName(serverName)
+				.directExecutor()
+				.addService(new SimpleServiceImpl())
+				.build()
+				.start();
+
+		// Create in-process channel
+		channel = InProcessChannelBuilder
+				.forName(serverName)
+				.directExecutor()
+				.build();
+	}
+
+	@AfterEach
+	void tearDown() throws InterruptedException {
+		if (channel != null) {
+			channel.shutdownNow();
+			channel.awaitTermination(5, TimeUnit.SECONDS);
+		}
+		if (server != null) {
+			server.shutdownNow();
+			server.awaitTermination(5, TimeUnit.SECONDS);
+		}
+	}
+
+	// ==================== SimpleBlockingStub Tests ====================
+
+	@Test
+	void testSayHelloWithBlockingStub() {
+		// Create blocking stub
+		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
+
+		// Create gateway with blocking stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub);
+		gateway.setMethodName("sayHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.afterPropertiesSet();
+
+		validateBlockingStub(gateway, "sayHello");
+	}
+
+	@Test
+	void testSayHelloWithBlockingStubUsingFunction() {
+		// Create blocking stub
+		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
+
+		// Create gateway with function reference
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub::sayHello);
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.afterPropertiesSet();
+
+		validateBlockingStub(gateway, "Function");
+	}
+
+
+	private void validateBlockingStub(GrpcClientOutboundGateway gateway, String name) {
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName(name)
+				.build();
+
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway
+		Object response = gateway.handleRequestMessage(requestMessage);
+
+		// Verify response
+		assertThat(response).isInstanceOf(HelloReply.class);
+		HelloReply reply = (HelloReply) response;
+		assertThat(reply.getMessage()).isEqualTo("Hello, "+ name + "!");
+	}
+
+	@Test
+	void testStreamHelloWithBlockingStub() {
+		// Create blocking stub
+		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
+
+		// Create gateway with blocking stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(blockingStub);
+		gateway.setMethodName("streamHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.afterPropertiesSet();
+
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName("Stream")
+				.build();
+
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway - blocking stub returns an Iterator
+		Object response = gateway.handleRequestMessage(requestMessage);
+
+		// Verify response is an Iterator
+		assertThat(response).isInstanceOf(java.util.Iterator.class);
+	}
+
+
+	// ==================== SimpleFutureStub Tests ====================
+
+	@Test
+	void testSayHelloWithFutureStub() {
+		// Create future stub
+		SimpleGrpc.SimpleFutureStub futureStub = SimpleGrpc.newFutureStub(channel);
+
+		// Create gateway with future stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(futureStub);
+		gateway.setMethodName("sayHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
+		gateway.afterPropertiesSet();
+
+		validateBlockingStub(gateway, "Future");
+	}
+
+	// ==================== SimpleStub (Async) Tests ====================
+
+	@Test
+	void testSayHelloWithAsyncStub() {
+		// Create async stub
+		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
+
+		// Create gateway with async stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		gateway.setMethodName("sayHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
+		gateway.afterPropertiesSet();
+
+		validateBlockingStub(gateway, "Async");
+	}
+
+	@Test
+	void testStreamHelloWithAsyncStub() {
+		// Create async stub
+		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
+
+		// Create gateway with async stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		gateway.setMethodName("streamHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
+		gateway.afterPropertiesSet();
+
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName("StreamAsync")
+				.build();
+
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway
+		Object response = gateway.handleRequestMessage(requestMessage);
+
+		// Verify response - should be a list of replies
+		assertThat(response).isInstanceOf(List.class);
+		@SuppressWarnings("unchecked")
+		List<HelloReply> replies = (List<HelloReply>) response;
+		assertThat(replies).hasSize(3);
+		assertThat(replies.get(0).getMessage()).isEqualTo("Hello, StreamAsync! (1/3)");
+		assertThat(replies.get(1).getMessage()).isEqualTo("Hello, StreamAsync! (2/3)");
+		assertThat(replies.get(2).getMessage()).isEqualTo("Hello, StreamAsync! (3/3)");
+	}
+
+	@Test
+	void testStreamHelloWithAsyncStubSingleResponse() {
+		// Create async stub
+		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
+
+		// Create gateway with async stub
+		GrpcClientOutboundGateway gateway = new GrpcClientOutboundGateway(asyncStub);
+		gateway.setMethodName("streamHello");
+		gateway.setBeanFactory(applicationContext);
+		gateway.setApplicationContext(applicationContext);
+		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
+		gateway.afterPropertiesSet();
+
+		validateBlockingStub(gateway, "single");
+	}
+
+	// ==================== Mock gRPC Service Implementation ====================
+
+	/**
+	 * Simple implementation of the gRPC service for testing.
+	 */
+	private static class SimpleServiceImpl extends SimpleGrpc.SimpleImplBase {
+
+		@Override
+		public void sayHello(HelloRequest request, StreamObserver<HelloReply> responseObserver) {
+			HelloReply reply = HelloReply.newBuilder()
+					.setMessage("Hello, " + request.getName() + "!")
+					.build();
+			responseObserver.onNext(reply);
+			responseObserver.onCompleted();
+		}
+
+		@Override
+		public void streamHello(HelloRequest request, StreamObserver<HelloReply> responseObserver) {
+			// Special case: if name is "single", return only one response
+			if ("single".equals(request.getName())) {
+				HelloReply reply = HelloReply.newBuilder()
+						.setMessage("Hello, " + request.getName() + "!")
+						.build();
+				responseObserver.onNext(reply);
+				responseObserver.onCompleted();
+				return;
+			}
+
+			// Normal case: return multiple responses
+			for (int i = 1; i <= 3; i++) {
+				HelloReply reply = HelloReply.newBuilder()
+						.setMessage("Hello, " + request.getName() + "! (" + i + "/3)")
+						.build();
+				responseObserver.onNext(reply);
+			}
+			responseObserver.onCompleted();
+		}
+	}
+
+}
+
