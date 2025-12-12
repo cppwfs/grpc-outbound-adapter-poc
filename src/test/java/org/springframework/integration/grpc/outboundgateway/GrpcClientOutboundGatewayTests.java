@@ -34,6 +34,7 @@ import io.spring.proto.SimpleGrpc;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -203,7 +204,24 @@ class GrpcClientOutboundGatewayTests {
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
 
-		validateBlockingStub(gateway, "Async");
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName("Async")
+				.build();
+
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway - returns Flux (use .next() for unary call to get Mono)
+		Object response = gateway.handleRequestMessage(requestMessage);
+		assertThat(response).isInstanceOf(Flux.class);
+
+		@SuppressWarnings("unchecked")
+		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
+		HelloReply reply = fluxResponse.blockFirst();
+
+		// Verify response
+		assertThat(reply).isNotNull();
+		assertThat(reply.getMessage()).isEqualTo("Hello, Async!");
 	}
 
 	@Test
@@ -226,13 +244,16 @@ class GrpcClientOutboundGatewayTests {
 
 		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
 
-		// Invoke gateway
+		// Invoke gateway - returns Flux for streaming call
 		Object response = gateway.handleRequestMessage(requestMessage);
+		assertThat(response).isInstanceOf(Flux.class);
+
+		@SuppressWarnings("unchecked")
+		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
+		List<HelloReply> replies = fluxResponse.collectList().block();
 
 		// Verify response - should be a list of replies
-		assertThat(response).isInstanceOf(List.class);
-		@SuppressWarnings("unchecked")
-		List<HelloReply> replies = (List<HelloReply>) response;
+		assertThat(replies).isNotNull();
 		assertThat(replies).hasSize(3);
 		assertThat(replies.get(0).getMessage()).isEqualTo("Hello, StreamAsync! (1/3)");
 		assertThat(replies.get(1).getMessage()).isEqualTo("Hello, StreamAsync! (2/3)");
@@ -252,7 +273,24 @@ class GrpcClientOutboundGatewayTests {
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
 
-		validateBlockingStub(gateway, "single");
+		// Create request
+		HelloRequest request = HelloRequest.newBuilder()
+				.setName("single")
+				.build();
+
+		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+
+		// Invoke gateway - returns Flux (even for single response)
+		Object response = gateway.handleRequestMessage(requestMessage);
+		assertThat(response).isInstanceOf(Flux.class);
+
+		@SuppressWarnings("unchecked")
+		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
+		HelloReply reply = fluxResponse.blockFirst();
+
+		// Verify response
+		assertThat(reply).isNotNull();
+		assertThat(reply.getMessage()).isEqualTo("Hello, single!");
 	}
 
 	// ==================== Mock gRPC Service Implementation ====================

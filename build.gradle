@@ -29,6 +29,7 @@ repositories {
 
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-integration'
+	implementation 'io.projectreactor:reactor-core'
 
 	// gRPC dependencies needed for the GrpcClientOutboundGateway component
 	compileOnly("io.grpc:grpc-stub:$grpcVersion")

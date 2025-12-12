@@ -17,13 +17,8 @@
 package org.springframework.integration.grpc.outboundgateway;
 
 import java.lang.reflect.Method;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import io.grpc.StatusRuntimeException;
@@ -31,6 +26,7 @@ import io.grpc.stub.AbstractAsyncStub;
 import io.grpc.stub.AbstractBlockingStub;
 import io.grpc.stub.AbstractFutureStub;
 import io.grpc.stub.AbstractStub;
+import reactor.core.publisher.Sinks;
 
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
@@ -49,11 +45,12 @@ import org.springframework.util.StringUtils;
  * This component acts as a bridge between Spring Integration messaging and gRPC service calls.
  * It supports both function references and stub-based invocation.
  *
- * <p>For blocking stubs (AbstractBlockingStub), methods are invoked with a single parameter.
+ * <p>For blocking stubs (AbstractBlockingStub), methods are invoked with a single parameter,
+ * returning the result directly (blocking).
  * For async stubs (AbstractAsyncStub), methods are invoked with a request parameter and a
- * StreamObserver, collecting all responses until onCompleted() is called.
+ * StreamObserver. Returns Flux for all responses (non-blocking). Use .next() for unary calls.
  * For future stubs (AbstractFutureStub), methods return a ListenableFuture which is converted
- * to CompletableFuture and resolved with timeout handling.
+ * to CompletableFuture (non-blocking).
  *
  * @author Glenn Renfro
  */
@@ -214,29 +211,42 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 
 	/**
 	 * Invokes an async stub method using reflection with a StreamObserver.
+	 * Returns Flux for all responses (both unary and streaming).
+	 * For unary responses, use .next() to get a Mono of the single item.
 	 * @param request the request object
-	 * @return the response(s) collected from the StreamObserver
+	 * @return Flux&lt;Object&gt; containing the response(s)
 	 * @throws Exception if invocation fails
 	 */
 	private Object invokeAsyncStubMethod(Object request) throws Exception {
 		Assert.state(this.asyncStubMethod != null, "asyncStubMethod must be initialized");
-		// Create observer and invoke
-		CollectingStreamObserver<Object> observer = new CollectingStreamObserver<>();
+
+		// Create a Sinks.Many for emitting multiple values
+		Sinks.Many<Object> sink = Sinks.many().unicast().onBackpressureBuffer();
+
+		// Create observer that emits to the sink
+		io.grpc.stub.StreamObserver<Object> observer = new io.grpc.stub.StreamObserver<>() {
+			@Override
+			public void onNext(Object value) {
+				sink.tryEmitNext(value);
+			}
+
+			@Override
+			public void onError(Throwable t) {
+				sink.tryEmitError(t);
+			}
+
+			@Override
+			public void onCompleted() {
+				sink.tryEmitComplete();
+			}
+		};
+
+		// Invoke the async method
 		this.asyncStubMethod.invoke(this.abstractStub, request, observer);
 
-		// Wait for completion with configured timeout
-		List<Object> responses = observer.awaitCompletion(this.asyncTimeoutSeconds, TimeUnit.SECONDS);
-
-		// Return single response or list based on count
-		if (responses.isEmpty()) {
-			return null;
-		}
-		else if (responses.size() == 1) {
-			return responses.get(0);
-		}
-		else {
-			return responses;
-		}
+		// Return Flux with timeout - non-blocking
+		return sink.asFlux()
+				.timeout(java.time.Duration.ofSeconds(this.asyncTimeoutSeconds));
 	}
 
 	/**
@@ -309,64 +319,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	 */
 	public void setAsyncTimeout(long timeout, TimeUnit unit) {
 		this.asyncTimeoutSeconds = unit.toSeconds(timeout);
-	}
-
-	/**
-	 * Inner class to collect responses from async gRPC calls via {@link io.grpc.stub.StreamObserver}.
-	 * @param <T> the response type
-	 */
-	private static final class CollectingStreamObserver<T> implements io.grpc.stub.StreamObserver<T> {
-
-		private final List<T> responses = new CopyOnWriteArrayList<>();
-
-		private final CountDownLatch latch = new CountDownLatch(1);
-
-		private final AtomicReference<Throwable> error = new AtomicReference<>();
-
-		@Override
-		public void onNext(T value) {
-			this.responses.add(value);
-		}
-
-		@Override
-		public void onError(Throwable t) {
-			this.error.set(t);
-			this.latch.countDown();
-		}
-
-		@Override
-		public void onCompleted() {
-			this.latch.countDown();
-		}
-
-		/**
-		 * Waits for the async call to complete and returns collected responses.
-		 * @param timeout the maximum time to wait
-		 * @param unit the time unit of the timeout argument
-		 * @return the list of collected responses
-		 * @throws TimeoutException if the gRPC call times out
-		 */
-		public List<T> awaitCompletion(long timeout, TimeUnit unit) throws TimeoutException {
-			try {
-				boolean completed = this.latch.await(timeout, unit);
-				if (!completed) {
-					throw new TimeoutException("gRPC call timed out after " + timeout + " " + unit);
-				}
-			}
-			catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				throw new RuntimeException("gRPC call interrupted", e);
-			}
-			if (this.error.get() != null) {
-				Throwable t = this.error.get();
-				if (t instanceof StatusRuntimeException) {
-					throw (StatusRuntimeException) t;
-				}
-				throw new RuntimeException("gRPC call failed", t);
-			}
-			return this.responses;
-		}
-
 	}
 
 }
