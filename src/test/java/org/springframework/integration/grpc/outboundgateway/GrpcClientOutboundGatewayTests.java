@@ -96,12 +96,9 @@ class GrpcClientOutboundGatewayTests {
 
 	@Test
 	void testSayHelloWithBlockingStub() {
-		// Create blocking stub
-		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
-
 		// Create gateway with blocking stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub);
-		gateway.setMethodName("sayHello");
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"sayHello", GrpcMethodType.BLOCKING);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.afterPropertiesSet();
@@ -127,13 +124,10 @@ class GrpcClientOutboundGatewayTests {
 	}
 
 	@Test
-	void testStreamHelloWithBlockingStub() {
-		// Create blocking stub
-		SimpleGrpc.SimpleBlockingStub blockingStub = SimpleGrpc.newBlockingStub(channel);
-
-		// Create gateway with blocking stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(blockingStub);
-		gateway.setMethodName("streamHello");
+	void testStreamHelloWithAsyncStub() {
+		// Create gateway with async stub for server streaming
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"streamHello", GrpcMethodType.ASYNC);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.afterPropertiesSet();
@@ -145,28 +139,34 @@ class GrpcClientOutboundGatewayTests {
 
 		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
 
-		// Invoke gateway - blocking stub returns an Iterator
+		// Invoke gateway - async stub returns a Flux
 		Object response = gateway.handleRequestMessage(requestMessage);
 
-		// Verify response is an Iterator
-		assertThat(response).isInstanceOf(java.util.Iterator.class);
-	}
+		// Verify response is a Flux
+		assertThat(response).isInstanceOf(Flux.class);
 
+		@SuppressWarnings("unchecked")
+		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
+		List<HelloReply> replies = fluxResponse.collectList().block();
+
+		// Verify we got 3 responses
+		assertThat(replies).isNotNull();
+		assertThat(replies).hasSize(3);
+		assertThat(replies.get(0).getMessage()).contains("Stream");
+	}
 
 	// ==================== SimpleFutureStub Tests ====================
 
 	@Test
 	void testSayHelloWithFutureStub() {
-		// Create future stub
-		SimpleGrpc.SimpleFutureStub futureStub = SimpleGrpc.newFutureStub(channel);
-
-		// Create gateway with future stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(futureStub);
-		gateway.setMethodName("sayHello");
+		// Create gateway with future stub for unary call
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"sayHello", GrpcMethodType.FUTURE);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
+
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
 				.setName("Future")
@@ -186,19 +186,16 @@ class GrpcClientOutboundGatewayTests {
 		// Verify response
 		assertThat(response).isInstanceOf(HelloReply.class);
 		HelloReply reply = response;
-		assertThat(reply.getMessage()).isEqualTo("Hello, " + "Future" + "!");
+		assertThat(reply.getMessage()).isEqualTo("Hello, Future!");
 	}
 
 	// ==================== SimpleStub (Async) Tests ====================
 
 	@Test
 	void testSayHelloWithAsyncStub() {
-		// Create async stub
-		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
-
 		// Create gateway with async stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
-		gateway.setMethodName("sayHello");
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"sayHello", GrpcMethodType.ASYNC);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
@@ -225,26 +222,23 @@ class GrpcClientOutboundGatewayTests {
 	}
 
 	@Test
-	void testStreamHelloWithAsyncStub() {
-		// Create async stub
-		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
-
-		// Create gateway with async stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
-		gateway.setMethodName("streamHello");
+	void testBidirectionalStreamingWithAsyncStub() {
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"feedHello", GrpcMethodType.ASYNC);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
 
-		// Create request
-		HelloRequest request = HelloRequest.newBuilder()
-				.setName("StreamAsync")
-				.build();
+		// Create request flux with multiple items
+		HelloRequest request1 = HelloRequest.newBuilder().setName("Alice").build();
+		HelloRequest request2 = HelloRequest.newBuilder().setName("Bob").build();
+		HelloRequest request3 = HelloRequest.newBuilder().setName("Charlie").build();
 
-		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
+		Flux<HelloRequest> requestFlux = Flux.just(request1, request2, request3);
+		Message<?> requestMessage = MessageBuilder.withPayload(requestFlux).build();
 
-		// Invoke gateway - returns Flux for streaming call
+		// Invoke gateway - returns Flux for bidirectional streaming
 		Object response = gateway.handleRequestMessage(requestMessage);
 		assertThat(response).isInstanceOf(Flux.class);
 
@@ -252,22 +246,18 @@ class GrpcClientOutboundGatewayTests {
 		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
 		List<HelloReply> replies = fluxResponse.collectList().block();
 
-		// Verify response - should be a list of replies
+		// Verify responses - should echo back the names
 		assertThat(replies).isNotNull();
 		assertThat(replies).hasSize(3);
-		assertThat(replies.get(0).getMessage()).isEqualTo("Hello, StreamAsync! (1/3)");
-		assertThat(replies.get(1).getMessage()).isEqualTo("Hello, StreamAsync! (2/3)");
-		assertThat(replies.get(2).getMessage()).isEqualTo("Hello, StreamAsync! (3/3)");
+		assertThat(replies.get(0).getMessage()).isEqualTo("Hello Alice");
+		assertThat(replies.get(1).getMessage()).isEqualTo("Hello Bob");
+		assertThat(replies.get(2).getMessage()).isEqualTo("Hello Charlie");
 	}
 
 	@Test
 	void testStreamHelloWithAsyncStubSingleResponse() {
-		// Create async stub
-		SimpleGrpc.SimpleStub asyncStub = SimpleGrpc.newStub(channel);
-
-		// Create gateway with async stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(asyncStub);
-		gateway.setMethodName("streamHello");
+		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
+				"streamHello", GrpcMethodType.ASYNC);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
 		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
@@ -330,6 +320,31 @@ class GrpcClientOutboundGatewayTests {
 			}
 			responseObserver.onCompleted();
 		}
+
+		@Override
+		public StreamObserver<HelloRequest> feedHello(StreamObserver<HelloReply> responseObserver) {
+			return new StreamObserver<>() {
+				@Override
+				public void onNext(HelloRequest value) {
+					// Echo back each request
+					HelloReply reply = HelloReply.newBuilder()
+							.setMessage("Hello " + value.getName())
+							.build();
+					responseObserver.onNext(reply);
+				}
+
+				@Override
+				public void onError(Throwable t) {
+					responseObserver.onError(t);
+				}
+
+				@Override
+				public void onCompleted() {
+					responseObserver.onCompleted();
+				}
+			};
+		}
+
 	}
 
 }

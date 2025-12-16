@@ -16,28 +16,20 @@
 
 package org.springframework.integration.grpc.outboundgateway;
 
-import java.lang.reflect.Method;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.google.common.util.concurrent.ListenableFuture;
-import io.grpc.StatusRuntimeException;
-import io.grpc.stub.AbstractAsyncStub;
-import io.grpc.stub.AbstractBlockingStub;
-import io.grpc.stub.AbstractFutureStub;
-import io.grpc.stub.AbstractStub;
+import io.grpc.Channel;
+import io.grpc.stub.StreamObserver;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
 import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.expression.Expression;
 import org.springframework.integration.handler.AbstractReplyProducingMessageHandler;
-import org.springframework.integration.handler.MethodInvokingMessageProcessor;
-import org.springframework.integration.support.MessageBuilder;
 import org.springframework.messaging.Message;
-import org.springframework.messaging.MessageHandlingException;
-import org.springframework.util.Assert;
-import org.springframework.util.StringUtils;
 
 /**
  * Custom Spring Integration Outbound Gateway for gRPC.
@@ -47,8 +39,13 @@ import org.springframework.util.StringUtils;
  *
  * <p>For blocking stubs (AbstractBlockingStub), methods are invoked with a single parameter,
  * returning the result directly (blocking).
- * For async stubs (AbstractAsyncStub), methods are invoked with a request parameter and a
- * StreamObserver. Returns Flux for all responses (non-blocking). Use .next() for unary calls.
+ * For async stubs (AbstractAsyncStub), supports all gRPC patterns:
+ * <ul>
+ *   <li>Unary: single request → Flux with single response</li>
+ *   <li>Server streaming: single request → Flux with multiple responses</li>
+ *   <li>Client streaming: Flux request → Flux with single response</li>
+ *   <li>Bidirectional streaming: Flux request → Flux with multiple responses</li>
+ * </ul>
  * For future stubs (AbstractFutureStub), methods return a ListenableFuture which is converted
  * to CompletableFuture (non-blocking).
  *
@@ -56,15 +53,11 @@ import org.springframework.util.StringUtils;
  */
 public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 
-	private AbstractStub<?> abstractStub;
+	private final GrpcDynamicInvoker invoker;
 
-	private Method asyncStubMethod;
+	private final String methodName;
 
-	private Method futureStubMethod;
-
-	private MethodInvokingMessageProcessor<?> methodInvokingMessageProcessor;
-
-	private String methodName;
+	private final GrpcMethodType methodType;
 
 	private ApplicationContext applicationContext;
 
@@ -76,13 +69,12 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	 */
 	private long asyncTimeoutSeconds = 10;
 
-	/**
-	 * Creates a new GrpcOutboundGateway with the provided gRPC stub.
-	 * The method name must be set via {@link #setMethodName(String)} or {@link #setMethodExpression(Expression)}.
-	 * @param stub the gRPC stub instance
-	 */
-	public GrpcOutboundGateway(AbstractStub<?> stub) {
-		this.abstractStub = stub;
+	public GrpcOutboundGateway(Channel channel, Class<?> grpcServiceClass, String methodName, GrpcMethodType methodType) {
+		GrpcMethodResolver resolver = new GrpcMethodResolver();
+		resolver.cacheMethodsFromStub(grpcServiceClass);
+		this.invoker = new GrpcDynamicInvoker(channel, resolver);
+		this.methodName = methodName;
+		this.methodType = methodType;
 	}
 
 	@Override
@@ -91,96 +83,18 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	}
 
 	@Override
-	protected void doInit() {
-		super.doInit();
-			Assert.state(this.abstractStub != null,
-					"Either grpcFunction or abstractStub must be provided");
-			this.methodName = resolveMethodName();
-			if (this.methodName != null) {
-				switch (this.abstractStub) {
-					case AbstractBlockingStub stub -> {
-						this.methodInvokingMessageProcessor = new MethodInvokingMessageProcessor<>(this.abstractStub, this.methodName);
-						Assert.state(this.applicationContext != null, "applicationContext must not be null");
-						this.methodInvokingMessageProcessor.setBeanFactory(this.applicationContext);
-					}
-					case AbstractAsyncStub stub -> this.asyncStubMethod = getAsyncStubMethod();
-					case AbstractFutureStub stub -> this.futureStubMethod = getFutureStubMethod();
-					default -> {
-						// No-op for other stub types
-					}
-				}
-			}
-			else {
-				throw new IllegalStateException("methodName, methodExpression, or grpcFunction must be set");
-			}
-	}
-
-	private Method getFutureStubMethod() {
-		Method targetMethod = null;
-		for (Method method : this.abstractStub.getClass().getMethods()) {
-			if (method.getName().equals(this.methodName)
-					&& method.getParameterCount() == 1
-					&& ListenableFuture.class.isAssignableFrom(method.getReturnType())) {
-				targetMethod = method;
-				break;
-			}
-		}
-
-		if (targetMethod == null) {
-			throw new IllegalStateException("Future method " + this.methodName
-					+ " returning ListenableFuture not found for stub "
-					+ this.abstractStub.getClass().getName());
-		}
-		return targetMethod;
-	}
-
-	private Method getAsyncStubMethod() {
-		Method targetMethod = null;
-		for (Method method : this.abstractStub.getClass().getMethods()) {
-			if (method.getName().equals(this.methodName)
-					&& method.getParameterCount() == 2
-					&& method.getParameterTypes()[1].equals(io.grpc.stub.StreamObserver.class)) {
-				targetMethod = method;
-				break;
-			}
-		}
-
-		if (targetMethod == null) {
-			throw new IllegalStateException("Async method " + this.methodName
-					+ " with StreamObserver parameter not found for stub "
-					+ this.abstractStub.getClass().getName());
-		}
-		return targetMethod;
-	}
-
-	private String resolveMethodName() {
-		if (StringUtils.hasText(this.methodName)) {
-			return this.methodName;
-		}
-		if (this.methodExpression != null) {
-			return (String) this.methodExpression.getValue();
-		}
-		return null;
-	}
-
-	@Override
 	protected Object handleRequestMessage(Message<?> requestMessage) {
 		Object request = requestMessage.getPayload();
 
 		// Invoke the gRPC method via the function
-		try {
 			if (logger.isDebugEnabled()) {
 				logger.debug(String.format("Invoking gRPC function with payload: %s", request));
 			}
 
-			Object grpcResponse = switch (this.abstractStub) {
-				case AbstractAsyncStub stub -> invokeAsyncStubMethod(request);
-				case AbstractBlockingStub stub -> this.methodInvokingMessageProcessor.processMessage(
-						MessageBuilder.withPayload(request).build());
-				case AbstractFutureStub stub -> invokeFutureStubMethod(request);
-				default -> throw new MessageHandlingException(requestMessage,
-						"Failed to invoke gRPC method because the grpcFunction or method for the stub provided " +
-								"is not supported by the implementation");
+			Object grpcResponse = switch (this.methodType) {
+				case ASYNC -> invokeAsyncStubMethod(request);
+				case BLOCKING -> this.invoker.invokeBlocking(this.methodName, request);
+				case FUTURE -> invokeFutureStubMethod(request);
 			};
 
 			if (logger.isDebugEnabled()) {
@@ -188,64 +102,63 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 			}
 			return grpcResponse;
 
-		}
-		catch (ClassCastException e) {
-			throw new MessageHandlingException(requestMessage,
-				"Invalid payload type for gRPC method", e);
-		}
-		catch (StatusRuntimeException grpcException) {
-			// Handle gRPC-specific exceptions
-			throw new MessageHandlingException(requestMessage,
-				String.format("gRPC call failed with status: %s - %s",
-					grpcException.getStatus().getCode(),
-					grpcException.getStatus().getDescription()),
-				grpcException
-			);
-		}
-		catch (Exception e) {
-			// Handle other exceptions
-			throw new MessageHandlingException(requestMessage,
-				"Failed to invoke gRPC method", e);
-		}
 	}
 
 	/**
-	 * Invokes an async stub method using reflection with a StreamObserver.
-	 * Returns Flux for all responses (both unary and streaming).
-	 * For unary responses, use .next() to get a Mono of the single item.
-	 * @param request the request object
-	 * @return Flux&lt;Object&gt; containing the response(s)
-	 * @throws Exception if invocation fails
+	 * Invokes an async stub method using the GrpcDynamicInvoker.
+	 * Supports:
+	 * - Unary/Server-streaming: method(request, responseObserver) - returns Flux of responses
+	 * - Client/Bidirectional streaming: method(responseObserver) - returns StreamObserver for requests
+	 * @param request the request object (single object or Flux for streaming)
+	 * @return Flux&lt;Object&gt; for responses
 	 */
-	private Object invokeAsyncStubMethod(Object request) throws Exception {
-		Assert.state(this.asyncStubMethod != null, "asyncStubMethod must be initialized");
+	private Object invokeAsyncStubMethod(Object request) {
 
-		// Create a Sinks.Many for emitting multiple values
-		Sinks.Many<Object> sink = Sinks.many().unicast().onBackpressureBuffer();
+		// Create a Sinks.Many for emitting response values
+		Sinks.Many<Object> responseSink = Sinks.many().unicast().onBackpressureBuffer();
 
-		// Create observer that emits to the sink
-		io.grpc.stub.StreamObserver<Object> observer = new io.grpc.stub.StreamObserver<>() {
+		// Create response observer that emits to the sink
+		StreamObserver<Object> responseObserver = new StreamObserver<>() {
 			@Override
 			public void onNext(Object value) {
-				sink.tryEmitNext(value);
+				responseSink.tryEmitNext(value);
 			}
 
 			@Override
 			public void onError(Throwable t) {
-				sink.tryEmitError(t);
+				responseSink.tryEmitError(t);
 			}
 
 			@Override
 			public void onCompleted() {
-				sink.tryEmitComplete();
+				responseSink.tryEmitComplete();
 			}
 		};
 
-		// Invoke the async method
-		this.asyncStubMethod.invoke(this.abstractStub, request, observer);
+		// Check if request is a Flux (indicates client/bidirectional streaming)
+		if (request instanceof Flux) {
+			// Client or Bidirectional streaming: method(responseObserver) returns StreamObserver<Request>
+			@SuppressWarnings("unchecked")
+			StreamObserver<Object> requestObserver =
+					this.invoker.invokeBiDirectional(this.methodName, responseObserver);
 
-		// Return Flux with timeout - non-blocking
-		return sink.asFlux()
+			@SuppressWarnings("unchecked")
+			Flux<Object> requestFlux = (Flux<Object>) request;
+
+			// Subscribe to request flux and send items to gRPC
+			requestFlux.subscribe(
+					item -> requestObserver.onNext(item),
+					error -> requestObserver.onError(error),
+					() -> requestObserver.onCompleted()
+			);
+		}
+		else {
+			// Unary or Server-streaming: method(request, responseObserver)
+			this.invoker.invoke(this.methodName, request, responseObserver);
+		}
+
+		// Return Flux of responses
+		return responseSink.asFlux()
 				.timeout(java.time.Duration.ofSeconds(this.asyncTimeoutSeconds));
 	}
 
@@ -256,20 +169,13 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	 * @return the response collected from the future
 	 * @throws Exception if invocation fails
 	 */
-	private Object invokeFutureStubMethod(Object request) throws Exception {
-		Assert.state(this.futureStubMethod != null, "futureStubMethod must be initialized");
-
+	private Object invokeFutureStubMethod(Object request) {
 		// Invoke method to get ListenableFuture from gRPC
 		@SuppressWarnings("unchecked")
-		ListenableFuture<Object> listenableFuture = (ListenableFuture<Object>)
-				this.futureStubMethod.invoke(this.abstractStub, request);
+		ListenableFuture<Object> listenableFuture = this.invoker.invokeFuture(this.methodName, request);
 
 		// Convert ListenableFuture to CompletableFuture
-		CompletableFuture<Object> completableFuture = toCompletableFuture(listenableFuture);
-
-		// Wait for completion with timeout
-//			return completableFuture.get(this.asyncTimeoutSeconds, TimeUnit.SECONDS);
-			return completableFuture;
+		return  toCompletableFuture(listenableFuture);
 	}
 
 	/**
@@ -291,15 +197,6 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 		}, Runnable::run);
 
 		return completableFuture;
-	}
-
-	/**
-	 * Sets the method name to invoke on the gRPC stub.
-	 * Used when the gateway is created with a stub instead of a function.
-	 * @param methodName the name of the method to invoke
-	 */
-	public void setMethodName(String methodName) {
-		this.methodName = methodName;
 	}
 
 	/**
