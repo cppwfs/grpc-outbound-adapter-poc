@@ -69,6 +69,13 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 	 */
 	private long asyncTimeoutSeconds = 10;
 
+	/**
+	 * Creates a new GrpcOutboundGateway with the specified configuration.
+	 * @param channel the gRPC channel to use for communication
+	 * @param grpcServiceClass the gRPC service class (e.g., SimpleGrpc.class)
+	 * @param methodName the name of the gRPC method to invoke
+	 * @param methodType the type of invocation (BLOCKING, ASYNC, or FUTURE)
+	 */
 	public GrpcOutboundGateway(Channel channel, Class<?> grpcServiceClass, String methodName, GrpcMethodType methodType) {
 		GrpcMethodResolver resolver = new GrpcMethodResolver();
 		resolver.cacheMethodsFromStub(grpcServiceClass);
@@ -117,21 +124,30 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 		// Create a Sinks.Many for emitting response values
 		Sinks.Many<Object> responseSink = Sinks.many().unicast().onBackpressureBuffer();
 
-		// Create response observer that emits to the sink
+		// Create response observer that emits to the sink with proper error handling
 		StreamObserver<Object> responseObserver = new StreamObserver<>() {
 			@Override
 			public void onNext(Object value) {
-				responseSink.tryEmitNext(value);
+				Sinks.EmitResult result = responseSink.tryEmitNext(value);
+				if (result.isFailure()) {
+					logger.warn("Failed to emit value to sink: " + result);
+				}
 			}
 
 			@Override
 			public void onError(Throwable t) {
-				responseSink.tryEmitError(t);
+				Sinks.EmitResult result = responseSink.tryEmitError(t);
+				if (result.isFailure()) {
+					logger.error(t, "Failed to emit error to sink: " + result);
+				}
 			}
 
 			@Override
 			public void onCompleted() {
-				responseSink.tryEmitComplete();
+				Sinks.EmitResult result = responseSink.tryEmitComplete();
+				if (result.isFailure()) {
+					logger.warn("Failed to emit completion to sink: " + result);
+				}
 			}
 		};
 
@@ -145,10 +161,13 @@ public class GrpcOutboundGateway extends AbstractReplyProducingMessageHandler {
 			@SuppressWarnings("unchecked")
 			Flux<Object> requestFlux = (Flux<Object>) request;
 
-			// Subscribe to request flux and send items to gRPC
+			// Subscribe to request flux and send items to gRPC with error handling
 			requestFlux.subscribe(
 					item -> requestObserver.onNext(item),
-					error -> requestObserver.onError(error),
+					error -> {
+						requestObserver.onError(error);
+						responseObserver.onError(error);
+					},
 					() -> requestObserver.onCompleted()
 			);
 		}

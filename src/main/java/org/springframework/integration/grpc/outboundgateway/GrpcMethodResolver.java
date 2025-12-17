@@ -25,6 +25,7 @@ import io.grpc.ServiceDescriptor;
 
 /**
  * Resolver for gRPC method descriptors from service classes.
+ * Caches MethodDescriptors extracted from gRPC service classes for efficient lookup.
  *
  * @author Glenn Renfro
  */
@@ -33,7 +34,9 @@ public class GrpcMethodResolver {
 	private final Map<String, MethodDescriptor<?, ?>> methodCache = new ConcurrentHashMap<>();
 
 	/**
-	 * One-time reflection to extract all method descriptors from the stub class
+	 * Extracts and caches all method descriptors from a gRPC service class.
+	 * Methods are cached with both Java-style (camelCase) and protobuf-style (PascalCase) names.
+	 * @param grpcServiceClass the gRPC service class (e.g., SimpleGrpc.class)
 	 */
 	public void cacheMethodsFromStub(Class<?> grpcServiceClass) {
 		try {
@@ -56,6 +59,11 @@ public class GrpcMethodResolver {
 		}
 	}
 
+	/**
+	 * Retrieves a cached MethodDescriptor by method name.
+	 * @param methodName the name of the method (supports both camelCase and PascalCase)
+	 * @return the MethodDescriptor, or null if not found
+	 */
 	public MethodDescriptor<?, ?> getMethod(String methodName) {
 		return this.methodCache.get(methodName);
 	}

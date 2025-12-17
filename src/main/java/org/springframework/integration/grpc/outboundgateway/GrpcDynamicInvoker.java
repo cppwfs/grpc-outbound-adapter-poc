@@ -37,12 +37,25 @@ public class GrpcDynamicInvoker {
 
 	private final GrpcMethodResolver methodResolver;
 
+	/**
+	 * Creates a new GrpcDynamicInvoker.
+	 * @param channel the gRPC channel
+	 * @param methodResolver the method resolver for looking up MethodDescriptors
+	 */
 	public GrpcDynamicInvoker(Channel channel, GrpcMethodResolver methodResolver) {
 		this.channel = channel;
 		this.callOptions = CallOptions.DEFAULT;
 		this.methodResolver = methodResolver;
 	}
 
+	/**
+	 * Invokes a unary or server-streaming gRPC method asynchronously.
+	 * @param <ReqT> the request type
+	 * @param <RespT> the response type
+	 * @param methodName the name of the method to invoke
+	 * @param request the request object
+	 * @param responseObserver the observer to receive responses
+	 */
 	@SuppressWarnings("unchecked")
 	public <ReqT, RespT> void invoke(String methodName, ReqT request,
 			StreamObserver<RespT> responseObserver) {
@@ -72,6 +85,14 @@ public class GrpcDynamicInvoker {
 		}
 	}
 
+	/**
+	 * Invokes a client-streaming or bidirectional-streaming gRPC method.
+	 * @param <ReqT> the request type
+	 * @param <RespT> the response type
+	 * @param methodName the name of the method to invoke
+	 * @param responseObserver the observer to receive responses
+	 * @return a StreamObserver for sending requests
+	 */
 	@SuppressWarnings("unchecked")
 	public <ReqT, RespT> StreamObserver<ReqT> invokeBiDirectional(String methodName,
 			StreamObserver<RespT> responseObserver) {
@@ -100,7 +121,12 @@ public class GrpcDynamicInvoker {
 	}
 
 	/**
-	 * Blocking unary call variant
+	 * Invokes a unary gRPC method with blocking semantics.
+	 * @param <ReqT> the request type
+	 * @param <RespT> the response type
+	 * @param methodName the name of the method to invoke
+	 * @param request the request object
+	 * @return the response object
 	 */
 	@SuppressWarnings("unchecked")
 	public <ReqT, RespT> RespT invokeBlocking(String methodName, ReqT request) {
@@ -115,7 +141,12 @@ public class GrpcDynamicInvoker {
 	}
 
 	/**
-	 * Future-based unary call variant
+	 * Invokes a unary gRPC method with future-based semantics.
+	 * @param <ReqT> the request type
+	 * @param <RespT> the response type
+	 * @param methodName the name of the method to invoke
+	 * @param request the request object
+	 * @return a ListenableFuture containing the response
 	 */
 	@SuppressWarnings("unchecked")
 	public <ReqT, RespT> ListenableFuture<RespT> invokeFuture(String methodName, ReqT request) {

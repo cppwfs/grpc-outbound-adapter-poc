@@ -96,14 +96,21 @@ class GrpcClientOutboundGatewayTests {
 
 	@Test
 	void testSayHelloWithBlockingStub() {
-		// Create gateway with blocking stub
+		GrpcOutboundGateway gateway = createGateway("sayHello", GrpcMethodType.BLOCKING);
+		validateBlockingStub(gateway, "sayHello");
+	}
+
+	/**
+	 * Helper method to create and configure a GrpcOutboundGateway.
+	 */
+	private GrpcOutboundGateway createGateway(String methodName, GrpcMethodType methodType) {
 		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"sayHello", GrpcMethodType.BLOCKING);
+				methodName, methodType);
 		gateway.setBeanFactory(applicationContext);
 		gateway.setApplicationContext(applicationContext);
+		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
 		gateway.afterPropertiesSet();
-
-		validateBlockingStub(gateway, "sayHello");
+		return gateway;
 	}
 
 	private void validateBlockingStub(GrpcOutboundGateway gateway, String name) {
@@ -125,12 +132,7 @@ class GrpcClientOutboundGatewayTests {
 
 	@Test
 	void testStreamHelloWithAsyncStub() {
-		// Create gateway with async stub for server streaming
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"streamHello", GrpcMethodType.ASYNC);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.afterPropertiesSet();
+		GrpcOutboundGateway gateway = createGateway("streamHello", GrpcMethodType.ASYNC);
 
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
@@ -158,14 +160,8 @@ class GrpcClientOutboundGatewayTests {
 	// ==================== SimpleFutureStub Tests ====================
 
 	@Test
-	void testSayHelloWithFutureStub() {
-		// Create gateway with future stub for unary call
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"sayHello", GrpcMethodType.FUTURE);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
-		gateway.afterPropertiesSet();
+	void testSayHelloWithFutureStub() throws InterruptedException, ExecutionException, TimeoutException {
+		GrpcOutboundGateway gateway = createGateway("sayHello", GrpcMethodType.FUTURE);
 
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
@@ -174,32 +170,23 @@ class GrpcClientOutboundGatewayTests {
 
 		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
 
-		// Invoke gateway
-		CompletableFuture<HelloReply> completableFuture = (CompletableFuture) gateway.handleRequestMessage(requestMessage);
-		HelloReply response = null;
-		try {
-			response = completableFuture.get(5, TimeUnit.SECONDS);
-		}
-		catch (InterruptedException | ExecutionException | TimeoutException e) {
-			throw new RuntimeException(e);
-		}
+		// Invoke gateway - returns CompletableFuture
+		@SuppressWarnings("unchecked")
+		CompletableFuture<HelloReply> completableFuture =
+				(CompletableFuture<HelloReply>) gateway.handleRequestMessage(requestMessage);
+
+		HelloReply response = completableFuture.get(5, TimeUnit.SECONDS);
+
 		// Verify response
-		assertThat(response).isInstanceOf(HelloReply.class);
-		HelloReply reply = response;
-		assertThat(reply.getMessage()).isEqualTo("Hello, Future!");
+		assertThat(response).isNotNull();
+		assertThat(response.getMessage()).isEqualTo("Hello, Future!");
 	}
 
 	// ==================== SimpleStub (Async) Tests ====================
 
 	@Test
 	void testSayHelloWithAsyncStub() {
-		// Create gateway with async stub
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"sayHello", GrpcMethodType.ASYNC);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
-		gateway.afterPropertiesSet();
+		GrpcOutboundGateway gateway = createGateway("sayHello", GrpcMethodType.ASYNC);
 
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
@@ -223,12 +210,7 @@ class GrpcClientOutboundGatewayTests {
 
 	@Test
 	void testBidirectionalStreamingWithAsyncStub() {
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"feedHello", GrpcMethodType.ASYNC);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
-		gateway.afterPropertiesSet();
+		GrpcOutboundGateway gateway = createGateway("feedHello", GrpcMethodType.ASYNC);
 
 		// Create request flux with multiple items
 		HelloRequest request1 = HelloRequest.newBuilder().setName("Alice").build();
@@ -255,32 +237,30 @@ class GrpcClientOutboundGatewayTests {
 	}
 
 	@Test
-	void testStreamHelloWithAsyncStubSingleResponse() {
-		GrpcOutboundGateway gateway = new GrpcOutboundGateway(this.channel, SimpleGrpc.class,
-				"streamHello", GrpcMethodType.ASYNC);
-		gateway.setBeanFactory(applicationContext);
-		gateway.setApplicationContext(applicationContext);
-		gateway.setAsyncTimeout(5, TimeUnit.SECONDS);
-		gateway.afterPropertiesSet();
+	void testServerStreamingWithAsyncStub() {
+		GrpcOutboundGateway gateway = createGateway("streamHello", GrpcMethodType.ASYNC);
 
 		// Create request
 		HelloRequest request = HelloRequest.newBuilder()
-				.setName("single")
+				.setName("StreamAsync")
 				.build();
 
 		Message<?> requestMessage = MessageBuilder.withPayload(request).build();
 
-		// Invoke gateway - returns Flux (even for single response)
+		// Invoke gateway - returns Flux for server streaming
 		Object response = gateway.handleRequestMessage(requestMessage);
 		assertThat(response).isInstanceOf(Flux.class);
 
 		@SuppressWarnings("unchecked")
 		Flux<HelloReply> fluxResponse = (Flux<HelloReply>) response;
-		HelloReply reply = fluxResponse.blockFirst();
+		List<HelloReply> replies = fluxResponse.collectList().block();
 
-		// Verify response
-		assertThat(reply).isNotNull();
-		assertThat(reply.getMessage()).isEqualTo("Hello, single!");
+		// Verify response - should receive 3 streamed responses
+		assertThat(replies).isNotNull();
+		assertThat(replies).hasSize(3);
+		assertThat(replies.get(0).getMessage()).isEqualTo("Hello, StreamAsync! (1/3)");
+		assertThat(replies.get(1).getMessage()).isEqualTo("Hello, StreamAsync! (2/3)");
+		assertThat(replies.get(2).getMessage()).isEqualTo("Hello, StreamAsync! (3/3)");
 	}
 
 	// ==================== Mock gRPC Service Implementation ====================
